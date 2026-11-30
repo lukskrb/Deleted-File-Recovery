@@ -1,2 +1,5 @@
 sample.bin
 ctf.py
+disk.img
+.idea/
+__pycache__/
