@@ -1,8 +1,10 @@
 import json
 import pytest
+from io import BytesIO
 
 from scripts.generate_manifest import (
     calculate_sha256,
+    calculate_stream_sha256,
     generate_manifest,
     save_manifest
 )
@@ -80,3 +82,23 @@ def test_invalid_chunk_size(tmp_path, chunk_size):
 
     with pytest.raises(ValueError):
         calculate_sha256(file_path, chunk_size)
+
+def test_calculate_stream_sha256():
+    with BytesIO(b"abc") as stream:
+        assert calculate_stream_sha256(stream) == (
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        )
+
+
+def test_calculate_stream_sha256_empty():
+    with BytesIO(b"") as stream:
+        assert calculate_stream_sha256(stream) == (
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        )
+
+
+@pytest.mark.parametrize("chunk_size", [0, -1, 1.5, "16", None, True])
+def test_calculate_stream_sha256_invalid_chunk_size(chunk_size):
+    with BytesIO(b"abc") as stream:
+        with pytest.raises(ValueError):
+            calculate_stream_sha256(stream, chunk_size)

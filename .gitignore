@@ -3,3 +3,4 @@ ctf.py
 disk.img
 .idea/
 __pycache__/
+.pytest_cache/
