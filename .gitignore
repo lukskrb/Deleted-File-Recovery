@@ -4,3 +4,4 @@ disk.img
 .idea/
 __pycache__/
 .pytest_cache/
+manifest.json
