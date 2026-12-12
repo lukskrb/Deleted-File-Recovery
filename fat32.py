@@ -1,4 +1,5 @@
 from pathlib import Path
+import time
 
 ROOT_DIR = Path(__file__).resolve().parent
 
@@ -75,10 +76,6 @@ def read_fat_entry(image_path, cluster_number, fat_start_offset):
 
     return entry_value
 
-def is_free_cluster(cluster_number, image_path, fat_start_offset):
-    entry_value = read_fat_entry(image_path, cluster_number, fat_start_offset)
-    return entry_value == 0
-
 def get_total_clusters(total_sectors, sectors_per_cluster,
                        reserved_sector_count, number_of_fats,
                        sectors_occupied_by_one_fat):
@@ -94,11 +91,29 @@ def get_total_clusters(total_sectors, sectors_per_cluster,
 
     return data_sectors // sectors_per_cluster
 
-def get_free_clusters(image_path, total_clusters, fat_start_offset):
+def get_free_clusters_optimized(image_path, total_clusters, fat_start_offset,
+                                bytes_per_sector, sectors_occupied_by_one_fat):
+
+    fat_size = bytes_per_sector * sectors_occupied_by_one_fat
+
+    with open(image_path, "rb") as image_file:
+        image_file.seek(fat_start_offset)
+        fat_data = image_file.read(fat_size)
+
+    if len(fat_data) != fat_size:
+        raise ValueError("Could not read complete FAT table")
+
     free_clusters = []
 
     for cluster_number in range(2, total_clusters + 2):
-        if is_free_cluster(cluster_number, image_path, fat_start_offset):
+        entry_offset = cluster_number * 4
+
+        entry_value = int.from_bytes(
+            fat_data[entry_offset:entry_offset + 4],
+            "little"
+        ) & 0x0FFFFFFF
+
+        if entry_value == 0:
             free_clusters.append(cluster_number)
 
     return free_clusters
@@ -149,12 +164,6 @@ if __name__ == "__main__":
         sectors_occupied_by_one_fat
     )
 
-    free_clusters = get_free_clusters(
-        image_path,
-        total_clusters,
-        fat_start_offset
-    )
-
     fat_capacity = validate_fat_capacity(
         total_clusters,
         bytes_per_sector,
@@ -164,8 +173,6 @@ if __name__ == "__main__":
     print("FAT entry capacity:", fat_capacity)
 
     print("Total clusters:", total_clusters)
-    print("Free clusters:", len(free_clusters))
-    print("First 20 free clusters:", free_clusters[:20])
 
     first_offset, last_offset = validate_cluster_offsets(
         image_path,
@@ -177,3 +184,15 @@ if __name__ == "__main__":
     print("First cluster offset:", first_offset)
     print("Last cluster offset:", last_offset)
     print("Disk image size:", Path(image_path).stat().st_size)
+
+    start = time.perf_counter()
+    optimized_free_clusters = get_free_clusters_optimized(
+        image_path,
+        total_clusters,
+        fat_start_offset,
+        bytes_per_sector,
+        sectors_occupied_by_one_fat
+    )
+    new_time = time.perf_counter() - start
+
+    print("Optimized implementation:", new_time) # Old time was 8,093s

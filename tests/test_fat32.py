@@ -8,11 +8,10 @@ from fat32 import (
     get_cluster_offset,
     get_fat_start_offset,
     read_fat_entry,
-    is_free_cluster,
     get_total_clusters,
-    get_free_clusters,
     validate_cluster_offsets,
     validate_fat_capacity,
+    get_free_clusters_optimized,
 )
 
 
@@ -107,17 +106,6 @@ def test_read_fat_entry_rejects_invalid_cluster_number():
         read_fat_entry(IMAGE_PATH, -1, 16_384)
 
 
-def test_is_free_cluster(fat32_metadata):
-    bytes_per_sector = fat32_metadata[0]
-    reserved_sector_count = fat32_metadata[4]
-    fat_start_offset = get_fat_start_offset(
-        reserved_sector_count, bytes_per_sector
-    )
-
-    assert is_free_cluster(2, IMAGE_PATH, fat_start_offset) is False
-    assert is_free_cluster(3, IMAGE_PATH, fat_start_offset) is True
-
-
 def test_get_total_clusters(fat32_metadata):
     (
         _,
@@ -140,39 +128,6 @@ def test_get_total_clusters(fat32_metadata):
     )
 
     assert result == 129_006
-
-
-def test_get_free_clusters(fat32_metadata):
-    (
-        bytes_per_sector,
-        _,
-        _,
-        _,
-        reserved_sector_count,
-        sectors_per_cluster,
-        number_of_fats,
-        sectors_occupied_by_one_fat,
-        total_sectors,
-    ) = fat32_metadata
-
-    total_clusters = get_total_clusters(
-        total_sectors,
-        sectors_per_cluster,
-        reserved_sector_count,
-        number_of_fats,
-        sectors_occupied_by_one_fat,
-    )
-
-    fat_start_offset = get_fat_start_offset(
-        reserved_sector_count, bytes_per_sector
-    )
-
-    free_clusters = get_free_clusters(
-        IMAGE_PATH, total_clusters, fat_start_offset
-    )
-
-    assert len(free_clusters) == 127_168
-    assert free_clusters[:5] == [3, 4, 5, 6, 7]
 
 
 def test_validate_cluster_offsets(fat32_metadata):
@@ -235,3 +190,39 @@ def test_validate_fat_capacity_rejects_too_small_fat():
             bytes_per_sector=512,
             sectors_occupied_by_one_fat=1,
         )
+
+def test_get_free_clusters_optimized(fat32_metadata):
+    (
+        bytes_per_sector,
+        _,
+        _,
+        _,
+        reserved_sector_count,
+        sectors_per_cluster,
+        number_of_fats,
+        sectors_occupied_by_one_fat,
+        total_sectors,
+    ) = fat32_metadata
+
+    total_clusters = get_total_clusters(
+        total_sectors,
+        sectors_per_cluster,
+        reserved_sector_count,
+        number_of_fats,
+        sectors_occupied_by_one_fat,
+    )
+
+    fat_start_offset = get_fat_start_offset(
+        reserved_sector_count, bytes_per_sector
+    )
+
+    result = get_free_clusters_optimized(
+        IMAGE_PATH,
+        total_clusters,
+        fat_start_offset,
+        bytes_per_sector,
+        sectors_occupied_by_one_fat,
+    )
+
+    assert len(result) == 127_168
+    assert result[:5] == [3, 4, 5, 6, 7]
