@@ -11,10 +11,12 @@ from fat32 import (
     get_total_clusters,
     validate_cluster_offsets,
     validate_fat_capacity,
-    get_free_clusters_optimized,
+    get_free_clusters,
     read_cluster,
     search_free_clusters
 )
+
+from scanner import FILE_SIGNATURES
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -218,7 +220,7 @@ def test_get_free_clusters_optimized(fat32_metadata):
         reserved_sector_count, bytes_per_sector
     )
 
-    result = get_free_clusters_optimized(
+    result = get_free_clusters(
         IMAGE_PATH,
         total_clusters,
         fat_start_offset,
@@ -343,3 +345,33 @@ def test_search_free_clusters_ignores_allocated_clusters(tmp_path):
     assert results["JPEG"] == []
     assert results["PNG"] == []
     assert results["PDF"] == []
+
+def test_search_free_clusters_finds_signature_across_cluster_boundary(tmp_path):
+    (
+        image_path,
+        total_clusters,
+        fat_start_offset,
+        bytes_per_sector,
+        sectors_per_fat,
+        data_start_offset,
+        cluster_size
+    ) = create_search_test_image(tmp_path, include_free_signatures=False)
+
+    png_signature = FILE_SIGNATURES["PNG"]
+    png_offset = data_start_offset + 2 * cluster_size - 3
+
+    with open(image_path, "r+b") as image_file:
+        image_file.seek(png_offset)
+        image_file.write(png_signature)
+
+    results = search_free_clusters(
+        image_path,
+        total_clusters,
+        fat_start_offset,
+        bytes_per_sector,
+        sectors_per_fat,
+        data_start_offset,
+        cluster_size
+    )
+
+    assert results["PNG"] == [png_offset]

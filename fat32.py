@@ -1,7 +1,6 @@
 from pathlib import Path
-from scanner import scan
+from scanner import scan, FILE_SIGNATURES, scan_file
 import time
-from scripts.generate_disk_image import scan_file
 
 ROOT_DIR = Path(__file__).resolve().parent
 
@@ -161,7 +160,7 @@ def get_total_clusters(total_sectors, sectors_per_cluster,
 
     return data_sectors // sectors_per_cluster
 
-def get_free_clusters_optimized(image_path, total_clusters, fat_start_offset,
+def get_free_clusters(image_path, total_clusters, fat_start_offset,
                                 bytes_per_sector, sectors_occupied_by_one_fat):
     """Return a list of free cluster numbers by scanning the FAT table.
 
@@ -350,7 +349,7 @@ def search_free_clusters(
         ValueError: If FAT or cluster data cannot be fully read/validated.
         OSError: If the image file cannot be opened or read.
     """
-    free_clusters = get_free_clusters_optimized(
+    free_clusters = get_free_clusters(
         image_path,
         total_clusters,
         fat_start_offset,
@@ -364,6 +363,10 @@ def search_free_clusters(
         "JPEG": [],
     }
 
+    prev_tail = b""
+    prev_cluster_number = None
+    overlap_size = max(len(sig) for sig in FILE_SIGNATURES.values())-1
+
     for cluster_number in free_clusters:
         cluster_data = read_cluster(
             image_path,
@@ -372,16 +375,30 @@ def search_free_clusters(
             cluster_size
         )
 
-        signatures = scan(cluster_data)
-
         cluster_start_offset = get_cluster_offset(
             cluster_number, data_start_offset, cluster_size
         )
 
+        if prev_cluster_number == cluster_number-1:
+            combined_data = prev_tail + cluster_data
+            combined_start_offset = cluster_start_offset - len(prev_tail)
+        else:
+            combined_data = cluster_data
+            combined_start_offset = cluster_start_offset
+
+        signatures = scan(combined_data)
+
         for file_format, offsets in signatures.items():
+            signature_length = len(FILE_SIGNATURES[file_format])
+
             for offset in offsets:
-                absolute_offset = cluster_start_offset + offset
-                results[file_format].append(absolute_offset)
+                absolute_offset = combined_start_offset + offset
+
+                if absolute_offset >= cluster_start_offset or absolute_offset + signature_length > cluster_start_offset:
+                    results[file_format].append(absolute_offset)
+
+        prev_tail = cluster_data[-overlap_size:]
+        prev_cluster_number = cluster_number
 
     return results
 
@@ -426,7 +443,7 @@ if __name__ == "__main__":
     print("Disk image size:", Path(image_path).stat().st_size)
 
     start = time.perf_counter()
-    optimized_free_clusters = get_free_clusters_optimized(
+    optimized_free_clusters = get_free_clusters(
         image_path,
         total_clusters,
         fat_start_offset,
