@@ -5,6 +5,16 @@ FILE_SIGNATURES = {
 }
 
 def find_signatures(data, signature):
+    """Find all starting offsets of a byte signature within a bytes-like object.
+
+    Args:
+        data: Bytes-like object to search.
+        signature: Byte sequence to locate.
+
+    Returns:
+        A list of integer offsets where ``signature`` starts in ``data``.
+        Returns an empty list if no matches are found.
+    """
     offset = data.find(signature)
     offsets = []
 
@@ -15,6 +25,17 @@ def find_signatures(data, signature):
     return offsets
 
 def scan(data):
+    """Scan a bytes-like object for all configured file signatures.
+
+    Uses ``FILE_SIGNATURES`` to search for each known format signature.
+
+    Args:
+        data: Bytes-like object to scan.
+
+    Returns:
+        A dictionary mapping format names to lists of offsets where each
+        corresponding signature was found in ``data``.
+    """
     signatures = {}
 
     for format_name, signature in FILE_SIGNATURES.items():
@@ -24,6 +45,24 @@ def scan(data):
     return signatures
 
 def scan_file(file_path, chunk_size=4096):
+    """Scan a file for known file signatures and return their absolute offsets.
+
+    The file is read in chunks to support large inputs. A small overlap between
+    consecutive chunks is preserved so signatures that cross chunk boundaries are
+    still detected.
+
+    Args:
+        file_path: Path to the file to scan.
+        chunk_size: Number of bytes to read per chunk. Must be a positive integer.
+
+    Returns:
+        A dictionary mapping format names to lists of absolute byte offsets in
+        the file where each corresponding signature starts.
+
+    Raises:
+        ValueError: If ``chunk_size`` is not a positive integer.
+        OSError: If the file cannot be opened or read.
+    """
     if type(chunk_size) != int or chunk_size <= 0:
         raise ValueError("Chunk size must be a positive integer")
 

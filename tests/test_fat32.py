@@ -12,6 +12,8 @@ from fat32 import (
     validate_cluster_offsets,
     validate_fat_capacity,
     get_free_clusters_optimized,
+    read_cluster,
+    search_free_clusters
 )
 
 
@@ -226,3 +228,118 @@ def test_get_free_clusters_optimized(fat32_metadata):
 
     assert len(result) == 127_168
     assert result[:5] == [3, 4, 5, 6, 7]
+
+def test_read_cluster(fat32_metadata):
+    (_, cluster_size, data_start_offset, _, _, _, _, _, _) = fat32_metadata
+
+    cluster_data = read_cluster(
+        IMAGE_PATH,
+        3,
+        data_start_offset,
+        cluster_size
+    )
+
+    assert isinstance(cluster_data, bytes)
+    assert len(cluster_data) == cluster_size
+
+def test_read_cluster_returns_correct_data(fat32_metadata):
+    (_, cluster_size, data_start_offset, _, _, _, _, _, _) = fat32_metadata
+    cluster_number = 3
+
+    cluster_data = read_cluster(
+        IMAGE_PATH,
+        cluster_number,
+        data_start_offset,
+        cluster_size,
+    )
+
+    expected_offset = data_start_offset + (cluster_number - 2) * cluster_size
+    with open(IMAGE_PATH, "rb") as f:
+        f.seek(expected_offset)
+        expected = f.read(cluster_size)
+
+    assert cluster_data == expected
+
+
+def create_search_test_image(tmp_path, include_free_signatures=True):
+    image_path = tmp_path / "search_test.img"
+
+    bytes_per_sector = 512
+    sectors_per_fat = 1
+    fat_start_offset = 0
+    data_start_offset = 512
+    cluster_size = 512
+    total_clusters = 3
+
+    image_data = bytearray(data_start_offset + total_clusters * cluster_size)
+
+    # Cluster 2 is allocated.
+    image_data[2 * 4:2 * 4 + 4] = (0x0FFFFFFF).to_bytes(4, "little")
+
+    if include_free_signatures:
+        # JPEG signature in cluster 3, at local offset 10.
+        jpeg_offset = data_start_offset + cluster_size + 10
+        image_data[jpeg_offset:jpeg_offset + 2] = b"\xff\xd8"
+
+        # PNG signature in cluster 4, at local offset 20.
+        png_offset = data_start_offset + 2 * cluster_size + 20
+        image_data[png_offset:png_offset + 8] = b"\x89PNG\r\n\x1a\n"
+
+    # PDF signature in allocated cluster 2.
+    pdf_offset = data_start_offset + 5
+    image_data[pdf_offset:pdf_offset + 5] = b"%PDF-"
+
+    image_path.write_bytes(image_data)
+
+    return image_path, total_clusters, fat_start_offset, bytes_per_sector, sectors_per_fat, data_start_offset, cluster_size
+
+def test_search_free_clusters_finds_signatures(tmp_path):
+    (
+        image_path,
+        total_clusters,
+        fat_start_offset,
+        bytes_per_sector,
+        sectors_per_fat,
+        data_start_offset,
+        cluster_size
+    ) = create_search_test_image(tmp_path)
+
+    results = search_free_clusters(
+        image_path,
+        total_clusters,
+        fat_start_offset,
+        bytes_per_sector,
+        sectors_per_fat,
+        data_start_offset,
+        cluster_size
+    )
+
+    assert results["JPEG"] == [data_start_offset + cluster_size + 10]
+    assert results["PNG"] == [data_start_offset + 2 * cluster_size + 20]
+    assert results["PDF"] == []
+
+
+def test_search_free_clusters_ignores_allocated_clusters(tmp_path):
+    (
+        image_path,
+        total_clusters,
+        fat_start_offset,
+        bytes_per_sector,
+        sectors_per_fat,
+        data_start_offset,
+        cluster_size
+    ) = create_search_test_image(tmp_path, include_free_signatures=False)
+
+    results = search_free_clusters(
+        image_path,
+        total_clusters,
+        fat_start_offset,
+        bytes_per_sector,
+        sectors_per_fat,
+        data_start_offset,
+        cluster_size
+    )
+
+    assert results["JPEG"] == []
+    assert results["PNG"] == []
+    assert results["PDF"] == []

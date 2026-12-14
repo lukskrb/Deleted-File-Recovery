@@ -1,5 +1,7 @@
 from pathlib import Path
+from scanner import scan
 import time
+from scripts.generate_disk_image import scan_file
 
 ROOT_DIR = Path(__file__).resolve().parent
 
@@ -146,6 +148,75 @@ def validate_fat_capacity(total_clusters, bytes_per_sector, sectors_occupied_by_
 
     return fat_entry_capacity
 
+def read_cluster(image_path, cluster_number, data_start_offset, cluster_size):
+    cluster_offset = get_cluster_offset(
+        cluster_number, data_start_offset, cluster_size
+    )
+
+    with open(image_path, "rb") as image_file:
+        image_file.seek(cluster_offset)
+        cluster_data = image_file.read(cluster_size)
+
+    if len(cluster_data) != cluster_size:
+        raise ValueError("Could not read complete cluster")
+
+    return cluster_data
+
+def read_free_cluster(image_path, free_clusters, data_start_offset, cluster_size):
+    cluster_data = {}
+
+    for cluster_number in free_clusters:
+        cluster_data[cluster_number] = read_cluster(
+            image_path, cluster_number, data_start_offset, cluster_size
+        )
+
+    return cluster_data
+
+def search_free_clusters(
+        image_path,
+        total_clusters,
+        fat_start_offset,
+        bytes_per_sector,
+        sectors_occupied_by_one_fat,
+        data_start_offset,
+        cluster_size
+):
+    free_clusters = get_free_clusters_optimized(
+        image_path,
+        total_clusters,
+        fat_start_offset,
+        bytes_per_sector,
+        sectors_occupied_by_one_fat,
+    )
+
+    results = {
+        "PNG": [],
+        "PDF": [],
+        "JPEG": [],
+    }
+
+    for cluster_number in free_clusters:
+        cluster_data = read_cluster(
+            image_path,
+            cluster_number,
+            data_start_offset,
+            cluster_size
+        )
+
+        signatures = scan(cluster_data)
+
+        cluster_start_offset = get_cluster_offset(
+            cluster_number, data_start_offset, cluster_size
+        )
+
+        for file_format, offsets in signatures.items():
+            for offset in offsets:
+                absolute_offset = cluster_start_offset + offset
+                results[file_format].append(absolute_offset)
+
+    return results
+
+
 
 if __name__ == "__main__":
     bytes_per_sector, cluster_size, data_start_offset, root_dir_first_cluster_number, reserved_sector_count, sectors_per_cluster, number_of_fats, sectors_occupied_by_one_fat, total_sectors = parse_boot_sector(ROOT_DIR / "test_data" / "disk.img")
@@ -196,3 +267,15 @@ if __name__ == "__main__":
     new_time = time.perf_counter() - start
 
     print("Optimized implementation:", new_time) # Old time was 8,093s
+
+    result = search_free_clusters(
+        image_path,
+        total_clusters,
+        fat_start_offset,
+        bytes_per_sector,
+        sectors_occupied_by_one_fat,
+        data_start_offset,
+        cluster_size
+    )
+    print(result)
+    print(scan_file(image_path))
