@@ -6,6 +6,23 @@ from scripts.generate_disk_image import scan_file
 ROOT_DIR = Path(__file__).resolve().parent
 
 def parse_boot_sector(image_path):
+    """Parse a FAT32 boot sector and return filesystem layout metadata.
+
+    Args:
+        image_path: Path to the disk image to read.
+
+    Returns:
+        A tuple containing:
+        (bytes_per_sector, cluster_size, data_start_offset,
+        root_dir_first_cluster_number, reserved_sector_count,
+        sectors_per_cluster, number_of_fats, sectors_occupied_by_one_fat,
+        total_sectors).
+
+    Raises:
+        ValueError: If the boot sector is incomplete, has an invalid signature,
+            or contains invalid FAT32 metadata fields.
+        OSError: If the image file cannot be opened or read.
+    """
     with open(image_path, "rb") as image_file:
         first_few_bytes = image_file.read(512)
 
@@ -51,15 +68,52 @@ def parse_boot_sector(image_path):
     return bytes_per_sector, cluster_size, data_start_offset, root_dir_first_cluster_number, reserved_sector_count, sectors_per_cluster, number_of_fats, sectors_occupied_by_one_fat, total_sectors
 
 def get_cluster_offset(cluster_number, data_start_offset, cluster_size):
+    """Calculate the byte offset of a data cluster in a FAT32 image.
+
+    Args:
+        cluster_number: Cluster number to locate (must be >= 2).
+        data_start_offset: Byte offset where the data region begins.
+        cluster_size: Size of one cluster in bytes.
+
+    Returns:
+        The absolute byte offset of the cluster in the image.
+
+    Raises:
+        ValueError: If ``cluster_number`` is not an integer >= 2.
+    """
     if type(cluster_number) != int or cluster_number < 2:
         raise ValueError("Cluster number must be an integer greater than or equal to 2")
 
     return data_start_offset + (cluster_number - 2) * cluster_size
 
 def get_fat_start_offset(reserved_sector_count, bytes_per_sector):
+    """Calculate the byte offset where the first FAT begins.
+
+    Args:
+        reserved_sector_count: Number of reserved sectors before the FAT.
+        bytes_per_sector: Sector size in bytes.
+
+    Returns:
+        The absolute byte offset of the first FAT.
+    """
     return reserved_sector_count * bytes_per_sector
 
 def read_fat_entry(image_path, cluster_number, fat_start_offset):
+    """Read and decode a single FAT32 entry.
+
+    Args:
+        image_path: Path to the disk image.
+        cluster_number: Cluster number whose FAT entry should be read.
+        fat_start_offset: Byte offset of the first FAT.
+
+    Returns:
+        The 28-bit FAT entry value for ``cluster_number``.
+
+    Raises:
+        ValueError: If ``cluster_number`` is invalid or the FAT entry cannot be
+            fully read.
+        OSError: If the image file cannot be opened or read.
+    """
     if type(cluster_number) != int or cluster_number < 0:
         raise ValueError("Invalid cluster number")
 
@@ -81,7 +135,21 @@ def read_fat_entry(image_path, cluster_number, fat_start_offset):
 def get_total_clusters(total_sectors, sectors_per_cluster,
                        reserved_sector_count, number_of_fats,
                        sectors_occupied_by_one_fat):
+    """Compute the number of data clusters in a FAT32 volume.
 
+    Args:
+        total_sectors: Total sectors in the filesystem.
+        sectors_per_cluster: Number of sectors per cluster.
+        reserved_sector_count: Number of reserved sectors.
+        number_of_fats: Number of FAT copies.
+        sectors_occupied_by_one_fat: Size of one FAT in sectors.
+
+    Returns:
+        The total number of clusters in the data region.
+
+    Raises:
+        ValueError: If the computed data area size is not positive.
+    """
     data_sectors = (
         total_sectors
         - reserved_sector_count
@@ -95,7 +163,25 @@ def get_total_clusters(total_sectors, sectors_per_cluster,
 
 def get_free_clusters_optimized(image_path, total_clusters, fat_start_offset,
                                 bytes_per_sector, sectors_occupied_by_one_fat):
+    """Return a list of free cluster numbers by scanning the FAT table.
 
+    The function reads the FAT table in one pass and treats entries with value
+    ``0x00000000`` as free clusters.
+
+    Args:
+        image_path: Path to the disk image.
+        total_clusters: Number of clusters in the data region.
+        fat_start_offset: Byte offset of the first FAT.
+        bytes_per_sector: Sector size in bytes.
+        sectors_occupied_by_one_fat: Size of one FAT in sectors.
+
+    Returns:
+        A list of cluster numbers (starting at 2) whose FAT entries are free.
+
+    Raises:
+        ValueError: If the FAT table cannot be fully read.
+        OSError: If the image file cannot be opened or read.
+    """
     fat_size = bytes_per_sector * sectors_occupied_by_one_fat
 
     with open(image_path, "rb") as image_file:
@@ -121,6 +207,22 @@ def get_free_clusters_optimized(image_path, total_clusters, fat_start_offset,
     return free_clusters
 
 def validate_cluster_offsets(image_path, total_clusters, data_start_offset, cluster_size):
+    """Validate that the cluster data range fits within the image file.
+
+    Args:
+        image_path: Path to the disk image.
+        total_clusters: Number of clusters in the data region.
+        data_start_offset: Byte offset where the data region begins.
+        cluster_size: Size of one cluster in bytes.
+
+    Returns:
+        A tuple ``(first_cluster_offset, last_cluster_offset)`` for clusters 2
+        and the final cluster in the data region.
+
+    Raises:
+        ValueError: If computed cluster offsets fall outside the image bounds.
+        OSError: If the image file metadata cannot be read.
+    """
     image_size = Path(image_path).stat().st_size
 
     first_cluster_offset = get_cluster_offset(
@@ -141,6 +243,19 @@ def validate_cluster_offsets(image_path, total_clusters, data_start_offset, clus
     return first_cluster_offset, last_cluster_offset
 
 def validate_fat_capacity(total_clusters, bytes_per_sector, sectors_occupied_by_one_fat):
+    """Validate that the FAT is large enough to address all data clusters.
+
+    Args:
+        total_clusters: Number of clusters in the data region.
+        bytes_per_sector: Sector size in bytes.
+        sectors_occupied_by_one_fat: Size of one FAT in sectors.
+
+    Returns:
+        The number of 4-byte FAT entries the FAT can hold.
+
+    Raises:
+        ValueError: If the FAT capacity is too small for the data area.
+    """
     fat_entry_capacity = sectors_occupied_by_one_fat * bytes_per_sector // 4
 
     if fat_entry_capacity < total_clusters + 2:
@@ -149,6 +264,22 @@ def validate_fat_capacity(total_clusters, bytes_per_sector, sectors_occupied_by_
     return fat_entry_capacity
 
 def read_cluster(image_path, cluster_number, data_start_offset, cluster_size):
+    """Read the raw bytes of a single cluster from a disk image.
+
+    Args:
+        image_path: Path to the disk image.
+        cluster_number: Cluster number to read.
+        data_start_offset: Byte offset where the data region begins.
+        cluster_size: Size of one cluster in bytes.
+
+    Returns:
+        The cluster contents as bytes.
+
+    Raises:
+        ValueError: If the cluster number is invalid or the cluster cannot be
+            fully read.
+        OSError: If the image file cannot be opened or read.
+    """
     cluster_offset = get_cluster_offset(
         cluster_number, data_start_offset, cluster_size
     )
@@ -163,6 +294,21 @@ def read_cluster(image_path, cluster_number, data_start_offset, cluster_size):
     return cluster_data
 
 def read_free_cluster(image_path, free_clusters, data_start_offset, cluster_size):
+    """Read multiple free clusters into a dictionary keyed by cluster number.
+
+    Args:
+        image_path: Path to the disk image.
+        free_clusters: Iterable of cluster numbers to read.
+        data_start_offset: Byte offset where the data region begins.
+        cluster_size: Size of one cluster in bytes.
+
+    Returns:
+        A dictionary mapping each cluster number to its bytes content.
+
+    Raises:
+        ValueError: If any cluster cannot be located or fully read.
+        OSError: If the image file cannot be opened or read.
+    """
     cluster_data = {}
 
     for cluster_number in free_clusters:
@@ -181,6 +327,29 @@ def search_free_clusters(
         data_start_offset,
         cluster_size
 ):
+    """Scan free clusters for known file signatures and report absolute offsets.
+
+    This reads free clusters one by one, scans each cluster's bytes using
+    ``scanner.scan``, and converts any in-cluster match to an absolute image
+    offset.
+
+    Args:
+        image_path: Path to the disk image.
+        total_clusters: Number of clusters in the data region.
+        fat_start_offset: Byte offset of the first FAT.
+        bytes_per_sector: Sector size in bytes.
+        sectors_occupied_by_one_fat: Size of one FAT in sectors.
+        data_start_offset: Byte offset where the data region begins.
+        cluster_size: Size of one cluster in bytes.
+
+    Returns:
+        A dictionary mapping file format names (e.g. ``"PNG"``, ``"PDF"``,
+        ``"JPEG"``) to lists of absolute byte offsets where signatures were found.
+
+    Raises:
+        ValueError: If FAT or cluster data cannot be fully read/validated.
+        OSError: If the image file cannot be opened or read.
+    """
     free_clusters = get_free_clusters_optimized(
         image_path,
         total_clusters,
