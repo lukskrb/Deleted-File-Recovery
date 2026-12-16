@@ -5,3 +5,4 @@ disk.img
 __pycache__/
 .pytest_cache/
 manifest.json
+recovered/
